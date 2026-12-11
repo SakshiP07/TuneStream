@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_serializer
 from datetime import datetime
 from typing import Optional
 
@@ -43,6 +43,11 @@ class UserResponse(UserBase):
 
     class Config:
         from_attributes = True
+
+    @field_serializer("profile_picture")
+    def serialize_profile_picture(self, value: Optional[str]) -> Optional[str]:
+        from app.services.supabase_storage import present_media
+        return present_media(value)
 
 
 class UserStatsResponse(BaseModel):

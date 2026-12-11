@@ -1,7 +1,7 @@
 import os
 from typing import List, Optional
-from fastapi import APIRouter, Depends, File, UploadFile, Form, Header, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, UploadFile, Form, Header, Request, status, HTTPException
+from fastapi.responses import StreamingResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.song import Song
@@ -130,6 +130,19 @@ def chunk_generator(file_path: str, start: int, end: int, chunk_size: int = 1024
             yield data
 
 
+@router.get("/{song_id}/play-url")
+def get_play_url(song_id: int, db: Session = Depends(get_db)):
+    """
+    Returns a short-lived playable URL for the audio player.
+    Supabase tracks receive a signed URL. Legacy local files keep the stream endpoint.
+    """
+    song = SongService.get_song(db, song_id)
+    signed = SongService.playable_url(song)
+    if signed:
+        return {"url": signed, "song_id": song.id}
+    return {"url": f"/api/songs/{song.id}/stream", "song_id": song.id, "local": True}
+
+
 @router.get("/{song_id}/stream")
 def stream_song(
     song_id: int,
@@ -138,11 +151,16 @@ def stream_song(
     db: Session = Depends(get_db)
 ):
     """
-    Streams local audio file supporting HTTP Byte-Range seek operations.
+    Streams audio supporting HTTP Byte-Range seek operations.
+    Supabase files redirect to a signed URL so the browser can request ranges from storage.
     """
     song = SongService.get_song(db, song_id)
-    if not os.path.exists(song.file_path):
-        from fastapi import HTTPException
+    if song.file_path and not os.path.exists(song.file_path):
+        signed = SongService.playable_url(song)
+        if signed:
+            return RedirectResponse(url=signed, status_code=307)
+        raise HTTPException(status_code=404, detail="Audio file is unavailable")
+    if not song.file_path or not os.path.exists(song.file_path):
         raise HTTPException(status_code=404, detail="Audio file not found on disk")
 
     file_size = os.path.getsize(song.file_path)

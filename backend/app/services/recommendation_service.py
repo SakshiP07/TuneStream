@@ -52,7 +52,7 @@ class RecommendationService:
                 "album": s.album,
                 "genre": s.genre,
                 "duration": s.duration,
-                "cover_image": s.cover_image,   # was missing — recommendations showed no artwork
+                "cover_image": s.cover_image,
                 "uploaded_by": s.uploaded_by,
                 "created_at": s.created_at.isoformat()
             })

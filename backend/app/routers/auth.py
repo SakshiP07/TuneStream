@@ -1,6 +1,3 @@
-import os
-import shutil
-import uuid
 from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -16,7 +13,7 @@ from app.schemas.user import (
 )
 from app.services.auth_service import AuthService
 from app.deps import get_current_user
-from app.config import settings
+from app.services import supabase_storage
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -54,30 +51,23 @@ def upload_profile_picture(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Only image files are allowed.")
+    image_bytes = supabase_storage.read_upload(file, supabase_storage.MAX_IMAGE_BYTES)
+    ext = supabase_storage.validate_image(file.filename or "", file.content_type)
+    storage_path = supabase_storage.unique_path(f"avatars/{current_user.id}", ext)
+    storage_path = supabase_storage.upload_bytes(
+        storage_path,
+        image_bytes,
+        file.content_type or "image/jpeg",
+    )
 
-    avatars_dir = os.path.join(settings.UPLOAD_DIR, "avatars")
-    os.makedirs(avatars_dir, exist_ok=True)
-
-    ext = os.path.splitext(file.filename or "")[1] or ".jpg"
-    filename = f"{uuid.uuid4()}{ext}"
-    file_path = os.path.join(avatars_dir, filename)
-
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    if current_user.profile_picture:
-        old_path = current_user.profile_picture
-        if os.path.exists(old_path):
-            try:
-                os.remove(old_path)
-            except OSError:
-                pass
-
-    current_user.profile_picture = f"avatars/{filename}"
+    old_path = current_user.profile_picture
+    current_user.profile_picture = storage_path
     db.commit()
     db.refresh(current_user)
+
+    if old_path and old_path != storage_path:
+        supabase_storage.delete_object(old_path)
+
     return current_user
 
 

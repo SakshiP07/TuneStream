@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import api, { streamUrl } from '../api/client';
+import api, { resolvePlayUrl, streamUrl } from '../api/client';
 
 const AudioContext = createContext();
 export const useAudio = () => useContext(AudioContext);
@@ -93,7 +93,18 @@ export const AudioProvider = ({ children }) => {
       setCurrentTime(0);
       setDuration(0);
 
-      audioRef.current.src = streamUrl(song.id);
+      let playUrl = streamUrl(song.id);
+      try {
+        const playRes = await api.get(`/songs/${song.id}/play-url`);
+        playUrl = resolvePlayUrl(playRes.data?.url, song.id);
+      } catch (playErr) {
+        if (playErr.response?.status === 404) {
+          console.error('Playback error: audio file is unavailable.');
+          setIsPlaying(false);
+          return;
+        }
+      }
+      audioRef.current.src = playUrl;
       audioRef.current.load();
       await audioRef.current.play();
       setIsPlaying(true);

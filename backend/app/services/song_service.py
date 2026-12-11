@@ -1,6 +1,4 @@
 import os
-import shutil
-import uuid
 import json
 from typing import List, Optional
 from sqlalchemy.orm import Session
@@ -10,6 +8,7 @@ from sqlalchemy import func, desc
 from app.models.user import ListeningHistory, User
 from app.config import settings
 from app.redis_client import redis_client
+from app.services import supabase_storage
 
 class SongService:
     @staticmethod
@@ -32,40 +31,24 @@ class SongService:
         cover: Optional[UploadFile] = None,
     ) -> Song:
         """
-        Validates file formats, writes files to uploads/songs/, and registers metadata.
+        Validates file formats, uploads audio to Supabase Storage, and registers metadata.
         """
-        if not file.filename.lower().endswith('.mp3'):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Only MP3 file uploads are supported."
-            )
-
-        # Structure uploads folders
-        songs_dir = os.path.join(settings.UPLOAD_DIR, "songs")
-        os.makedirs(songs_dir, exist_ok=True)
-
-        file_extension = os.path.splitext(file.filename)[1]
-        unique_filename = f"{uuid.uuid4()}{file_extension}"
-        file_path = os.path.join(songs_dir, unique_filename)
-
-        try:
-            with open(file_path, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to save file: {str(e)}"
-            )
+        audio_bytes = supabase_storage.read_upload(file, supabase_storage.MAX_AUDIO_BYTES)
+        extension = supabase_storage.validate_audio(file.filename or "", file.content_type, audio_bytes)
+        file_path = supabase_storage.unique_path("songs", extension)
+        file_path = supabase_storage.upload_bytes(file_path, audio_bytes, "audio/mpeg")
 
         cover_path = None
         if cover and cover.filename:
-            covers_dir = os.path.join(settings.UPLOAD_DIR, "covers")
-            os.makedirs(covers_dir, exist_ok=True)
-            cover_ext = os.path.splitext(cover.filename)[1].lower() or ".jpg"
-            cover_name = f"{uuid.uuid4().hex}{cover_ext}"
-            with open(os.path.join(covers_dir, cover_name), "wb") as buf:
-                shutil.copyfileobj(cover.file, buf)
-            cover_path = f"covers/{cover_name}"
+            cover_bytes = supabase_storage.read_upload(cover, supabase_storage.MAX_IMAGE_BYTES)
+            cover_ext = supabase_storage.validate_image(cover.filename, cover.content_type)
+            cover_path = supabase_storage.unique_path("covers", cover_ext)
+            content_type = cover.content_type or "image/jpeg"
+            try:
+                cover_path = supabase_storage.upload_bytes(cover_path, cover_bytes, content_type)
+            except HTTPException:
+                supabase_storage.delete_object(file_path)
+                raise
 
         db_song = Song(
             title=title,
@@ -77,9 +60,18 @@ class SongService:
             cover_image=cover_path,
             uploaded_by=current_user.id
         )
-        db.add(db_song)
-        db.commit()
-        db.refresh(db_song)
+        try:
+            db.add(db_song)
+            db.commit()
+            db.refresh(db_song)
+        except Exception:
+            db.rollback()
+            supabase_storage.delete_object(file_path)
+            supabase_storage.delete_object(cover_path)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save song metadata.",
+            )
 
         SongService.invalidate_cache()
         return db_song
@@ -125,6 +117,18 @@ class SongService:
         return db.query(Song).all()
 
     @staticmethod
+    def playable_url(song: Song) -> str:
+        """Return a signed Supabase URL, or raise if the audio file is unavailable."""
+        if song.file_path and os.path.exists(song.file_path):
+            return ""
+        if supabase_storage.is_storage_path(song.file_path):
+            signed = supabase_storage.create_signed_url(song.file_path, expires_in=60 * 60)
+            if not signed:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio file is unavailable.")
+            return signed
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio file not found.")
+
+    @staticmethod
     def get_song(db: Session, song_id: int) -> Song:
         """
         Returns a single track metadata record.
@@ -149,11 +153,14 @@ class SongService:
                 detail="You do not have permission to delete this song."
             )
 
-        if os.path.exists(song.file_path):
+        if song.file_path and os.path.exists(song.file_path):
             try:
                 os.remove(song.file_path)
             except Exception as e:
                 print(f"Error removing file {song.file_path}: {e}")
+        else:
+            supabase_storage.delete_object(song.file_path)
+            supabase_storage.delete_object(song.cover_image)
 
         db.delete(song)
         db.commit()
@@ -222,6 +229,7 @@ class SongService:
                 "album": s.album,
                 "genre": s.genre,
                 "duration": s.duration,
+                "cover_image": supabase_storage.present_media(s.cover_image),
                 "uploaded_by": s.uploaded_by,
                 "created_at": s.created_at.isoformat()
             })

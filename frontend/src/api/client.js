@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_URL
+  || (import.meta.env.DEV ? 'http://localhost:8000' : '')
+).replace(/\/$/, '');
 
 const api = axios.create({
   baseURL: `${API_BASE_URL}/api`,
@@ -29,12 +32,22 @@ api.interceptors.response.use(
 
 export function mediaUrl(path) {
   if (!path) return null;
+  if (/^https?:\/\//i.test(path) || path.startsWith('blob:') || path.startsWith('data:')) {
+    return path;
+  }
   const clean = path.replace(/^\.\//, '').replace(/^uploads\//, '');
   return `${API_BASE_URL}/uploads/${clean}`;
 }
 
 export function streamUrl(songId) {
   return `${API_BASE_URL}/api/songs/${songId}/stream`;
+}
+
+export function resolvePlayUrl(url, songId) {
+  if (!url) return streamUrl(songId);
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.startsWith('/')) return `${API_BASE_URL}${url}`;
+  return `${API_BASE_URL}/${url}`;
 }
 
 export default api;

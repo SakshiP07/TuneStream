@@ -33,6 +33,10 @@ def migrate_schema():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name VARCHAR(100)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(500)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture VARCHAR(255)",
+        "ALTER TABLE songs ADD COLUMN IF NOT EXISTS cover_image VARCHAR(255)",
+        "ALTER TABLE songs ALTER COLUMN file_path TYPE VARCHAR(500)",
+        "ALTER TABLE songs ALTER COLUMN cover_image TYPE VARCHAR(500)",
+        "ALTER TABLE users ALTER COLUMN profile_picture TYPE VARCHAR(500)",
     ]
     with engine.connect() as conn:
         for stmt in migrations:
@@ -41,6 +45,8 @@ def migrate_schema():
 
 
 def seed_demo_songs():
+    """Keep existing catalog rows. Demo files are no longer written to local disk."""
+    return
     import base64
     from app.database import SessionLocal
     from app.models.song import Song
@@ -131,7 +137,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+    allow_origin_regex=r"https://([a-z0-9-]+\.)*onrender\.com|http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

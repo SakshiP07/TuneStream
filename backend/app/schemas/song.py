@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from datetime import datetime
 from typing import List, Optional
 
@@ -15,6 +15,11 @@ class SongResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+    @field_serializer("cover_image")
+    def serialize_cover_image(self, value: Optional[str]) -> Optional[str]:
+        from app.services.supabase_storage import present_media
+        return present_media(value)
 
 class PlaylistCreate(BaseModel):
     name: str

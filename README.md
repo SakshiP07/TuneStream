@@ -209,7 +209,7 @@ All API endpoints are prefixed with `/api`.
 
 Verify or update the configuration inside `backend/.env`:
 ```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/tunestream
+DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/tunestream
 REDIS_URL=redis://localhost:6379/0
 SECRET_KEY=9a647ff570d1e3d30b1bc7e163b28bdfd78385d852a46e107b1d9bf5b272fbd1
 UPLOAD_DIR=./uploads
@@ -243,6 +243,10 @@ redis-server
 4. Start the FastAPI application:
    ```bash
    uvicorn app.main:app --reload --port 8000
+   ```
+   Alternatively, from the repository root with the virtual environment active:
+   ```bash
+   python -m uvicorn backend.main:app --reload --port 8000
    ```
    *FastAPI automatically generates tables on startup.*
 
